@@ -10,6 +10,29 @@
 - 方法专属的排除条件和失败规则见 `SKILL.md`。
 - Valid 和 OOS/holdout 不得违反 `SKILL.md` 中的冻结与防泄漏规则。
 
+## 技术流程与输入契约
+
+```mermaid
+flowchart LR
+ A[Train 曲线] --> B[校验与方向统一]
+ B --> C[IC / spread 分别按时间 z-score]
+ C --> D[拼接欧氏 embedding]
+ D --> E[Ward 层次树]
+ E --> F[按冻结 K 切树]
+ F --> G[质量 80% + 中心性 20%]
+ G --> H[真实代表因子与审计产物]
+```
+
+输入支持 CSV/Parquet 长表，必需列为 `date`、`factor`、`ic`、`layer_spread`；可选 `layer_N` 仅参与分层单调性质量评分，不进入当前 Ward 几何。默认拒绝重复键、非法日期、非有限值和不完整 Train 曲线；`--impute-missing` 才启用 Train 中位数填补，manifest 可冻结候选全集。
+
+Ward 的合并代价为：
+
+```text
+Delta(A,B) = |A||B| / (|A|+|B|) * ||mu_A - mu_B||²
+```
+
+因此它要求欧氏特征，不能把任意预计算相关距离直接交给 Ward。
+
 ## 方法原理
 
 Ward 是凝聚层次聚类方法，每次选择使簇内平方误差增量最小的合并。它要求欧氏特征空间，不能直接用于任意预计算相关距离。本实现只使用训练期、方向统一后的 IC 与 layer-spread 曲线：分别沿时间维做逐因子 z-score，再拼接成欧氏向量并运行 Ward linkage。
@@ -24,6 +47,12 @@ Ward 是凝聚层次聚类方法，每次选择使簇内平方误差增量最小
 4. Ward 仅接收有限的欧氏特征矩阵。
 5. 每簇按 `0.80 × 稳健质量 + 0.20 × 欧氏中心性` 选择真实代表因子。
 6. Valid/OOS 不参与标准化、树构造、切树或代表选择。
+
+## 标准化、代表因子与复现
+
+对每个因子的 IC 和 spread 时间序列分别计算 `z=(x-mean)/std(ddof=0)`，再拼接为 `[z(IC), z(spread)]`。零方差通道映射为零向量，其数量记录在 `zero_variance_factors`，不会静默产生 NaN。
+
+每簇按 `0.80 × robust_quality + 0.20 × Euclidean centrality` 选择原始真实因子；质量综合年度 ICIR、spread ratio 和可选分层单调性，中心性奖励更接近簇质心的因子。并列按因子 ID 打破。多个 K 分别输出到 `k_<K>/`，Valid/OOS 不参与 K 选择。
 
 ## 关键参数与输出
 
@@ -79,6 +108,7 @@ python -m pytest -q
 ## 入口
 
 - `SKILL.md`：权威 Skill 指令和 QuantSkills frontmatter。
+- `references/algorithm.md`：公式、欧氏假设、复杂度和实现映射。
 - `references/protocol.md`：时间边界、输入审计和输出验收。
 - `references/source_boundary.md`：数据、许可证、隐私和研究风险边界。
 
